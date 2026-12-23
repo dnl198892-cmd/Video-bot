@@ -1,128 +1,105 @@
 import os
-import requests
-import threading
+импорт запросов
+импорт потоков
 import concurrent.futures
 import asyncio
-import random
-import datetime
-import pytz
-import uuid
-import json
-import base64
+импорт случайного числа
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes, CallbackQueryHandler
+import magic_hour
+из программы проверки орфографии импортировать SpellChecker
 
 # --- Ключи ---
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN")
+MAGIC_HOUR_KEY = os.getenv("MAGIC_HOUR_KEY")
 KINOPOISK_KEY = os.getenv("KINOPOISK_KEY")
-OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY")
-# В Render у тебя ключ называется MAGIC_HOUR_KEY. Код теперь ищет именно его.
-MAGIC_HOUR_KEY = os.getenv("MAGIC_HOUR_KEY") 
+MAGIC_HOUR_URL = "https://api.magichour.ai/v1"
+mh_client = magic_hour.Client(token=MAGIC_HOUR_KEY)
 
-ADMIN_ID = 765863387 
-ALLOWED_USERS = [765863387, 1331828023] 
+# Инициализируемый корректор опечаток
+spell = SpellChecker(language='en')
 
-# --- Настройки времени (Минск) ---
-TIMEZONE = pytz.timezone('Europe/Minsk')
-MORNING_TIME = datetime.time(hour=9, minute=0, tzinfo=TIMEZONE)
-NIGHT_TIME = datetime.time(hour=21, minute=0, tzinfo=TIMEZONE)
-
-ALENA_ID = 1331828023
-ALENA_TAG = f"<a href='tg://user?id={ALENA_ID}'>Алёна</a>"
-ACTIVE_CHAT_ID = None 
-
-# --- Игры ---
-snake_games = {}
-guess_games = {}
-
-# --- IPTV настройки ---
+# --- Настройки IPTV ---
 IPTV_URLS = [
     "https://iptv-org.github.io/iptv/countries/by.m3u",
     "https://iptv-org.github.io/iptv/countries/ru.m3u",
     "https://iptv-org.github.io/iptv/categories/movies.m3u",
     "https://iptv-org.github.io/iptv/categories/sports.m3u"
 ]
+
 PRIORITY_CHANNELS = [
-    "Беларусь 1", "Беларусь 2", "Беларусь 3", "Беларусь 4", "Беларусь 5", 
-    "ОНТ", "НТВ", "Мир", "СТВ", "РТР-Беларусь", "Первый канал", "Россия 1", "Матч ТВ"
+    «Беларусь 1», «Беларусь 2», «Беларусь 3», «Беларусь 4», «Беларусь 5»,
+    «ОНТ», «НТВ», «Мир», «СТВ», «РТР-Беларусь», «Первый канал», «Россия 1», «Матч ТВ»
 ]
 
-WMO_CODES = {
-    0: "☀️ Ясно", 1: "🌤️ Преимущественно ясно", 2: "⛅ Переменная облачность", 3: "☁️ Пасмурно",
-    45: "🌫️ Туман", 48: "🌫️ Осаждающийся туман", 51: "🌦️ Легкая морось", 53: "🌦️ Умеренная морось",
-    55: "🌧️ Плотная морось", 61: "🌧️ Небольшой дождь", 63: "🌧️ Умеренный дождь", 65: "🌧️ Сильный дождь",
-    71: "🌨️ Небольшой снег", 73: "🌨️ Умеренный снег", 75: "❄️ Сильный снег", 80: "🌦️ Ливень",
-    81: "🌧️ Умеренный ливень", 82: "⛈️ Сильный ливень", 95: "⛈️ Гроза", 96: "⛈️ Гроза с градом", 99: "⛈️ Сильная гроза с градом"
-}
-
 def check_channel(url):
-    try:
-        return requests.get(url, stream=True, timeout=3).status_code == 200
-    except:
+    попробуйте:
+        response = requests.get(url, stream=True, timeout=3)
+        return response.status_code == 200
+    кроме:
         return False
 
 def update_playlist():
-    print("Начинаю умную сборку IPTV плейлиста...")
+    print("Начинаю умную сборку плейлиста IPTV...")
     channels = []
-    for url in IPTV_URLS:
-        try:
+    для url в IPTV_URLS:
+        попробуйте:
             res = requests.get(url, timeout=20)
-            if res.status_code == 200:
+            если res.status_code == 200:
                 lines = res.text.split('\n')
                 current_name = ""
-                for line in lines:
-                    if line.startswith('#EXTINF'):
+                для строк в строках:
+                    Если line.startswith('#EXTINF'):
                         current_name = line
                     elif line.startswith('http'):
-                        if 'categories' in url:
-                            if any(c in current_name for c in "абвгдеёжзийклмнопрстуфхцчшщъыьэюяАБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ"):
+                        если в URL-адресе присутствует 'categories':
+                            если есть(c в текущем_имя для c в "абвгдеёжзийклмнопрстуфхцчшщъыьэюяАБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ"):
                                 channels.append((current_name, line.strip()))
-                        else:
+                        иначе:
                             channels.append((current_name, line.strip()))
-        except Exception:
-            pass
+        кроме исключения:
+            пароль
 
     channels = list(dict.fromkeys(channels))
+    print(f"Всего каналов: {len(channels)}. Проверяю...")
+
     working_channels = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=20) as executor:
+    с использованием concurrent.futures.ThreadPoolExecutor(max_workers=20 в качестве исполнителя:
         future_to_channel = {executor.submit(check_channel, ch[1]): ch for ch in channels}
         for future in concurrent.futures.as_completed(future_to_channel):
             ch = future_to_channel[future]
-            if future.result():
+            Если future.result():
                 working_channels.append(ch)
 
-    priority_list, other_list = [], []
-    for name, url in working_channels:
+    priority_list = []
+    other_list = []
+    для имени и URL в working_channels:
         if any(p.lower() in name.lower() for p in PRIORITY_CHANNELS):
             priority_list.append((name, url))
-        else:
+        иначе:
             other_list.append((name, url))
     other_list.sort(key=lambda x: x[0].lower())
-    
+    final_channels = priority_list + other_list
+
     with open("my_iptv.m3u", "w", encoding="utf-8") as f:
         f.write("#EXTM3U\n")
-        for name, url in priority_list + other_list:
+        для имени и URL в final_channels:
             f.write(f"{name}\n{url}\n")
     print("Умный плейлист готов!")
 
 class SimpleHTTPRequestHandler(BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.path == '/healthcheck':
-            self.send_response(200)
-            self.end_headers()
-            self.wfile.write(b"OK")
-            return
         if self.path == '/my_iptv.m3u':
             self.send_response(200)
             self.send_header('Content-type', 'application/vnd.apple.mpegurl')
             self.end_headers()
-            try:
+            попробуйте:
                 with open("my_iptv.m3u", "rb") as f:
                     self.wfile.write(f.read())
             except FileNotFoundError:
-                pass
-        else:
+                пароль
+        иначе:
             self.send_response(200)
             self.end_headers()
 
@@ -131,396 +108,281 @@ class SimpleHTTPRequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
 def run_server():
-    port = int(os.environ.get("PORT", 8080))
-    HTTPServer(('0.0.0.0', port), SimpleHTTPRequestHandler).serve_forever()
+    порт = int(os.environ.get("PORT", 8080))
+    server = HTTPServer(('0.0.0.0', port), SimpleHTTPRequestHandler)
+    server.serve_forever()
 
-def is_allowed(user_id):
-    return user_id in ALLOWED_USERS
-
-# --- ПОГОДА (Open-Meteo) ---
-def get_weather_sync(city="Minsk"):
-    try:
-        geo_url = f"https://geocoding-api.open-meteo.com/v1/search?name={city}&count=1&language=ru&format=json"
-        geo_res = requests.get(geo_url, timeout=10).json()
-        if not geo_res.get("results"):
-            return f"Не удалось найти город «{city}»."
-        loc = geo_res["results"][0]
-        lat, lon = loc["latitude"], loc["longitude"]
-        city_name = loc.get("name", city)
+# --- Кулинария (с исправлением опечаток) ---
+async def search_recipe(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = " ".join(context.args)
+    Если это не запрос:
+        await update.message.reply_text("Напиши название блюда. Пример: /recipe курица")
+        возврат
         
-        weather_url = f"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&timezone=auto"
-        w_res = requests.get(weather_url, timeout=10).json()
-        current = w_res.get("current", {})
-        temp = current.get("temperature_2m", "—")
-        feels_like = current.get("apparent_temperature", "—")
-        humidity = current.get("relative_humidity_2m", "—")
-        wind = current.get("wind_speed_10m", "—")
-        code = current.get("weather_code", 0)
-        desc = WMO_CODES.get(code, "🌡️ Неизвестно")
-        return (f"🌍 **Погода в {city_name}**\n{desc}\n🌡️ Температура: **{temp}°C** (ощущается как {feels_like}°C)\n💧 Влажность: {humidity}%\n💨 Ветер: {wind} км/ч")
-    except Exception as e:
-        return f"⚠️ Ошибка получения погоды: {e}"
+    await update.message.reply_text(f"🍳 Ищу рецепт «{query}»…»)
 
-async def weather_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not is_allowed(update.effective_user.id): return
-    if not context.args:
-        cities = ["Minsk"]
-    else:
-        cities = [c.strip() for c in " ".join(context.args).split(",") if c.strip()]
-    
-    if len(cities) == 1:
-        msg = await update.message.reply_text(f"🔎 Ищу погоду для «{cities[0]}»...")
-        weather_text = await asyncio.to_thread(get_weather_sync, cities[0])
-        await msg.edit_text(weather_text, parse_mode="Markdown")
-    else:
-        msg = await update.message.reply_text(f"🔎 Ищу погоду...")
-        results = []
-        for city in cities:
-            res = await asyncio.to_thread(get_weather_sync, city)
-            results.append(res)
-        await msg.edit_text("\n\n---\n\n".join(results), parse_mode="Markdown")
+    попробуйте:
+        # 1. Перевести запрос на английский
+        translate_url = f"https://api.mymemory.translated.net/get?q={query}&langpair=ru|en"
+        translate_res = requests.get(translate_url, timeout=10)
+        translated_data = translate_res.json()
+        english_query = translated_data.get("responseData", {}).get("translatedText", query).lower()
+        
+        # 2. Исправляем опечатки (например, курица -> курица)
+        # Разбиваем на слова и ищем самое близкое правильное
+        words = english_query.split()
+        corrected_words = []
+        слово в словах:
+            # Если слова нет в словаре, пытаемся найти правильный перевод
+            Если слово написано неправильно:
+                corrected = spell.correction(word)
+                Если исправлено:
+                    corrected_words.append(corrected)
+                иначе:
+                    corrected_words.append(word)
+            иначе:
+                corrected_words.append(word)
+                
+        final_query = " ".join(corrected_words)
+        print(f"Перевод и коррекция: {query} -> {english_query} -> {final_query}")
 
-async def send_morning_weather(context: ContextTypes.DEFAULT_TYPE):
-    if ACTIVE_CHAT_ID:
-        weather_text = await asyncio.to_thread(get_weather_sync, "Minsk")
-        await context.bot.send_message(chat_id=ACTIVE_CHAT_ID, text=f"☀️ **Доброе утро!**\n\n{weather_text}\n\nХорошего дня! 🚀", parse_mode="Markdown")
+        # 3. Найти рецепт
+        url = f"https://www.themealdb.com/api/json/v1/1/search.php?s={final_query}"
+        res = requests.get(url, timeout=10)
+        data = res.json()
+        
+        if not data.get("meals"):
+            await update.message.reply_text(
+                f"😔 Рецепт по запросу «{final_query}» не найден.\n"
+                f"Попробуй простые слова: Курица, Паста, Говядина, Суп, Торт."
+            )
+            возврат
+            
+        meal = data["meals"][0]
+        name = me.get("strMeal", "Блюдо")
+        category = meal.get("strCategory", "")
+        area = food.get("strArea", "")
+        Instructions = food.get("strInstructions", "Инструкции отсутствуют.")
+        image_url = meal.get("strMealThumb")
+        
+        ингредиенты = []
+        for i in range(1, 21):
+            ing = meal.get(f"strIngredient{i}")
+            meas = meal.get(f"strMeasure{i}")
+            if ing and ing.strip():
+                ingredients.append(f"• {ing} - {meas}")
+                
+        ing_text = "\n".join(ingredients)
+        caption = f"🍳 **{name}**\n🌍 Кухня: {area} | 🍽 Категория: {category}\n\n🛒 **Ингредиенты:**\n{ing_text}\n\n📝 **Рецепт (на англ.):**\n{instructions[:800]}..."
+        
+        await update.message.reply_photo(photo=image_url, caption=caption, parse_mode="Markdown")
+    за исключением исключения как e:
+        await update.message.reply_text(f"❌ Ошибка при поиске рецепта: {e}")
 
-# --- БАЗОВЫЕ КОМАНДЫ ---
-async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not is_allowed(update.effective_user.id): return
-    await update.message.reply_text(
-        "Привет! Я твой умный помощник.\n\n"
-        "Вот что я умею:\n"
-        "🌤️ /weather [город] — узнать погоду\n"
-        "🎬 /movie [название] — поиск фильма\n"
-        "🍳 /recipe [ингредиент] — поиск рецепта\n"
-        "🎵 /music [название] — поиск песни\n"
-        "🌍 /translate [язык] [текст] — перевод\n"
-        "🎮 /snake — игра Змейка\n"
-        "🔢 /guess — угадай число\n"
-        "🪨 /rps — камень-ножницы-бумага\n"
-        "🖼 /photo [описание] — оживить фото\n"
-        "📺 /tv — ссылка на IPTV плейлист\n"
-        "⏰ /set_chat — установить этот чат для напоминаний"
-    )
-
-async def set_chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    global ACTIVE_CHAT_ID
-    if not is_allowed(update.effective_user.id): return
-    ACTIVE_CHAT_ID = update.effective_chat.id
-    await update.message.reply_text("✅ Я запомнил этот чат! Теперь погода и приветствия будут приходить сюда.")
-
-async def send_night_greeting(context: ContextTypes.DEFAULT_TYPE):
-    if ACTIVE_CHAT_ID:
-        await context.bot.send_message(chat_id=ACTIVE_CHAT_ID, text=f"🌙 **Спокойной ночи, {ALENA_TAG}!**", parse_mode="HTML")
-
-async def tv_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not is_allowed(update.effective_user.id): return
-    domain = os.getenv("RENDER_EXTERNAL_HOSTNAME", "localhost:8080")
-    await update.message.reply_text(f"📺 Ссылка на плейлист:\nhttps://{domain}/my_iptv.m3u")
-
-# --- ИИ ЧАТ ---
-async def chat_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    text = update.message.text.strip()
-    if not text or not is_allowed(update.effective_user.id): return
-    chat_id = update.effective_chat.id
-
-    if chat_id in guess_games:
-        if text.isdigit():
-            user_guess, target = int(text), guess_games[chat_id]
-            if user_guess == target:
-                del guess_games[chat_id]
-                await update.message.reply_text(f"🎉 Бинго! Ты угадал, это было число {target}!")
-            else:
-                await update.message.reply_text("📈 Нет, мое число больше." if user_guess < target else "📉 Нет, мое число меньше.")
-        else:
-            await update.message.reply_text("Пожалуйста, напиши число от 1 до 10.")
-        return
-
-    if not OPENROUTER_API_KEY: return
-    try:
-        url = "https://openrouter.ai/api/v1/chat/completions"
-        headers = {"Authorization": f"Bearer {OPENROUTER_API_KEY}", "Content-Type": "application/json"}
-        payload = {
-            "model": "openrouter/free",
-            "messages": [
-                {"role": "system", "content": "Ты — дружелюбный Telegram-бот. Отвечай коротко (до 2-3 предложений), с юмором и строго по-русски."},
-                {"role": "user", "content": text}
-            ],
-            "temperature": 0.7, "max_tokens": 200
-        }
-        response = await asyncio.to_thread(requests.post, url, headers=headers, json=payload, timeout=20)
-        if response.status_code == 200:
-            data = response.json()
-            answer = data.get("choices", [{}])[0].get("message", {}).get("content")
-            await update.message.reply_text(answer.replace("User Safety: safe", "").strip() if answer else "Я задумался... Давай еще раз? 😅")
-    except Exception: pass
-
-async def translate_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not OPENROUTER_API_KEY: return
-    args = context.args
-    if len(args) < 2:
-        await update.message.reply_text("Пример: `/translate en Привет мир`", parse_mode="Markdown")
-        return
-    lang, text_to_translate = args[0], " ".join(args[1:])
-    await update.message.reply_text(f"🌍 Перевожу на язык `{lang}`...", parse_mode="Markdown")
-    try:
-        url = "https://openrouter.ai/api/v1/chat/completions"
-        headers = {"Authorization": f"Bearer {OPENROUTER_API_KEY}", "Content-Type": "application/json"}
-        payload = {"model": "openrouter/free", "messages": [{"role": "system", "content": f"Переведи текст на '{lang}'. Выведи ТОЛЬКО перевод."}, {"role": "user", "content": text_to_translate}], "temperature": 0.3}
-        response = await asyncio.to_thread(requests.post, url, headers=headers, json=payload, timeout=20)
-        if response.status_code == 200:
-            await update.message.reply_text(f"📝 **Перевод:**\n{response.json()['choices'][0]['message']['content'].strip()}", parse_mode="Markdown")
-    except Exception as e: await update.message.reply_text(f"⚠️ Ошибка: {e}")
-
-# --- ИГРЫ ---
-async def start_guess(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    chat_id = update.effective_chat.id
-    guess_games[chat_id] = random.randint(1, 10)
-    await update.message.reply_text("🔢 Я загадал число от 1 до 10. Попробуй угадать!")
-
-def draw_snake(game):
-    grid = [['⬜️' for _ in range(4)] for _ in range(4)]
-    if 0 <= game['apple'][0] < 4 and 0 <= game['apple'][1] < 4: grid[game['apple'][0]][game['apple'][1]] = '🍎'
-    for segment in game['snake']:
-        if 0 <= segment[0] < 4 and 0 <= segment[1] < 4: grid[segment[0]][segment[1]] = '🟩'
-    text = "🐍 **Змейка**\n\n"
-    for row in grid: text += "".join(row) + "\n"
-    return text + f"\nСчёт: {game['score']}"
-
-def get_snake_keyboard():
-    return InlineKeyboardMarkup([[InlineKeyboardButton("⬆️ Вверх", callback_data="snake_up")], [InlineKeyboardButton("⬅️ Влево", callback_data="snake_left"), InlineKeyboardButton("➡️ Вправо", callback_data="snake_right")], [InlineKeyboardButton("⬇️ Вниз", callback_data="snake_down")]])
-
-async def start_snake(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    chat_id = update.effective_chat.id
-    snake_games[chat_id] = {'snake': [(0, 0)], 'direction': 'right', 'apple': (2, 2), 'score': 0, 'alive': True}
-    await update.message.reply_text(draw_snake(snake_games[chat_id]), reply_markup=get_snake_keyboard(), parse_mode="Markdown")
-
-async def snake_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    query = update.callback_query; await query.answer()
-    chat_id = update.effective_chat.id
-    if chat_id not in snake_games: return
-    game = snake_games[chat_id]
-    if not game['alive']:
-        await query.edit_message_text("🐍 Игра окончена! Напиши /snake, чтобы начать заново."); return
-    head = list(game['snake'][0])
-    if query.data == "snake_up": head[0] -= 1
-    elif query.data == "snake_down": head[0] += 1
-    elif query.data == "snake_left": head[1] -= 1
-    elif query.data == "snake_right": head[1] += 1
-
-    if head[0] < 0 or head[0] >= 4 or head[1] < 0 or head[1] >= 4:
-        game['alive'] = False
-        await query.edit_message_text(f"💥 Ты врезался в стену!\nСчёт: {game['score']}", reply_markup=None); return
-
-    if tuple(head) == game['apple']:
-        game['score'] += 1; game['snake'].insert(0, tuple(head))
-        while True:
-            new_apple = (random.randint(0, 3), random.randint(0, 3))
-            if new_apple not in game['snake']: game['apple'] = new_apple; break
-    else:
-        game['snake'].insert(0, tuple(head)); game['snake'].pop()
-
-    if game['snake'][0] in game['snake'][1:]:
-        game['alive'] = False
-        await query.edit_message_text(f"💥 Ты укусил сам себя!\nСчёт: {game['score']}", reply_markup=None); return
-    await query.edit_message_text(draw_snake(game), reply_markup=get_snake_keyboard(), parse_mode="Markdown")
-
+# --- Игры ---
 async def play_game(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    keyboard = [[InlineKeyboardButton("🪨 Камень", callback_data="rock"), InlineKeyboardButton("✂️ Ножницы", callback_data="scissors"), InlineKeyboardButton("📄 Бумага", callback_data="paper")]]
-    await update.message.reply_text("Выбирай!", reply_markup=InlineKeyboardMarkup(keyboard))
+    keyboard = [
+        [
+            InlineKeyboardButton("🪨Камь", callback_data="rock"),
+            InlineKeyboardButton("✂️ Ножницы", callback_data="ножницы"),
+            InlineKeyboardButton("📄 Бумага", callback_data="paper"),
+        ]
+    ]
+    reply_markup = InlineKeyboardMarkup(keyboard)
+    await update.message.reply_text("Выбирай!", reply_markup=reply_markup)
 
 async def game_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    query = update.callback_query; await query.answer()
-    if query.data not in ["rock", "scissors", "paper"]: return
+    query = update.callback_query
+    await query.answer()
+    
+    user_choice = query.data
     bot_choice = random.choice(["rock", "scissors", "paper"])
-    choices = {"rock": "🪨 Камень", "scissors": "✂️ Ножницы", "paper": "📄 Бумага"}
-    if query.data == bot_choice: result = "🤝 Ничья!"
-    elif (query.data == "rock" and bot_choice == "scissors") or (query.data == "scissors" and bot_choice == "paper") or (query.data == "paper" and bot_choice == "rock"): result = "🎉 Ты победил!"
-    else: result = "😔 Я победил!"
-    await query.edit_message_text(f"Ты выбрал: {choices[query.data]}\nЯ выбрал: {choices[bot_choice]}\n\n{result}")
+    
+    выборы = {"камень": "🪨 Камень", "ножницы": "✂️ Ножницы", "бумага": "📄 Бумага"}
+    
+    если user_choice == bot_choice:
+        результат = "🤝 мелочь!"
+    elif (user_choice == "rock" and bot_choice == "scissors") or \
+         (user_choice == "ножницы" и bot_choice == "бумага") или \
+         (user_choice == "paper" and bot_choice == "rock"):
+        result = "🎉 Ты победил!"
+    иначе:
+        result = "😔 Я победил!"
+        
+    await query.edit_message_text(f"Вы выбрали: {choices[user_choice]}\nЯ выбрали: {choices[bot_choice]}\n\n{result}")
 
-# --- ПОИСК ---
-async def search_recipe(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    query = " ".join(context.args).lower()
-    if not query: return await update.message.reply_text("Пример: /recipe курица")
-    FOOD_DICT = {"курица": "chicken", "картошка": "potato", "мясо": "beef", "суп": "soup", "паста": "pasta", "рыба": "fish", "салат": "salad", "торт": "cake", "пицца": "pizza", "рис": "rice", "яйца": "egg", "сыр": "cheese"}
-    found = next((FOOD_DICT[w] for w in query.split() if w in FOOD_DICT), None)
-    if not found: return await update.message.reply_text("😔 Не знаю такого ингредиента.")
-    msg = await update.message.reply_text("🍳 Ищу рецепт...")
-    try:
-        res = await asyncio.to_thread(requests.get, f"https://www.themealdb.com/api/json/v1/1/search.php?s={found}", timeout=10)
-        meal = res.json().get("meals", [{}])[0]
-        if not meal: return await msg.edit_text("😔 Рецептов не найдено.")
-        ingredients = "\n".join([f"• {meal.get(f'strIngredient{i}')} - {meal.get(f'strMeasure{i}')}" for i in range(1, 21) if meal.get(f'strIngredient{i}')])
-        caption = f"🍳 **{meal.get('strMeal')}**\n🌍 {meal.get('strArea')} | 🍽 {meal.get('strCategory')}\n\n🛒 **Ингредиенты:**\n{ingredients}\n\n📝 **Рецепт:**\n{meal.get('strInstructions')[:800]}..."
-        await update.message.reply_photo(photo=meal.get("strMealThumb"), caption=caption, parse_mode="Markdown")
-        await msg.delete()
-    except Exception as e: await msg.edit_text(f"❌ Ошибка: {e}")
+async def guess_number(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    число = random.randint(1, 10)
+    await update.message.reply_text(f"🔢 Я загадал число от 1 до 10. Попробуй угадать! Напиши число.")
 
+# --- Базовые функции (Видео, Кино, Музыка) ---
 async def search_movie(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = " ".join(context.args)
-    if not query: return await update.message.reply_text("Пример: /movie Интерстеллар")
-    msg = await update.message.reply_text(f"🔎 Ищу фильм «{query}»...")
-    try:
+    Если это не запрос:
+        await update.message.reply_text("Напиши название фильма. Пример: /movie Интерстеллар")
+        возврат
+    await update.message.reply_text(f"🔎 Ищу фильм «{query}»…»)
+    попробуйте:
         headers = {"X-API-KEY": KINOPOISK_KEY}
-        res = await asyncio.to_thread(requests.get, f"https://api.poiskkino.dev/v1.4/movie/search?page=1&limit=1&query={query}", headers=headers, timeout=25)
-        movie = res.json().get("docs", [{}])[0]
-        if not movie: return await msg.edit_text("😔 Ничего не нашлось.")
-        name = movie.get("name") or movie.get("alternativeName") or "Без названия"
-        caption = f"🎬 **{name}** ({movie.get('year')})\n⭐ Рейтинг: {movie.get('rating', {}).get('kp', '—')}\n\n📝 {movie.get('description', 'Нет описания.')}"
+        url = f"https://api.poiskkino.dev/v1.4/movie/search?page=1&limit=1&query={query}"
+        res = requests.get(url, headers=headers, timeout=25)
+        res.raise_for_status()
+        data = res.json()
+        
+        Если не data.get("docs":
+            await update.message.reply_text("😔 Ничего не нашлось.")
+            возврат
+            
+        movie = data["docs"][0]
+        name = movie.get("name") или movie.get("alternativeName") или "Без названия"
+        год = movie.get("год", "—")
+        рейтинг = movie.get("rating", {}).get("kp", "—")
+        описание = movie.get("описание", "Описание отсутствует.")
         poster = movie.get("poster", {}).get("url")
-        if poster:
-            filename = f"poster_{uuid.uuid4().hex}.jpg"
-            img_res = await asyncio.to_thread(requests.get, poster, timeout=10)
-            with open(filename, "wb") as f: f.write(img_res.content)
-            with open(filename, "rb") as f: await update.message.reply_photo(photo=f, caption=caption, parse_mode="Markdown")
-            os.remove(filename)
-        else: await update.message.reply_text(caption, parse_mode="Markdown")
-        await msg.delete()
-    except Exception as e: await msg.edit_text(f"❌ Ошибка: {e}")
+        caption = f"🎬 **{name}** ({year})\n⭐ Рейтинг: {rating}\n\n📝 {description}"
+        
+        если плакат:
+            попробуйте:
+                img_res = requests.get(poster, timeout=10)
+                img_res.raise_for_status()
+                with open("poster_temp.jpg", "wb") as f:
+                    f.write(img_res.content)
+                
+                with open("poster_temp.jpg", "rb") as f:
+                    await update.message.reply_photo(photo=f, caption=caption, parse_mode="Markdown")
+                
+                os.remove("poster_temp.jpg")
+            кроме исключения:
+                await update.message.reply_text(caption, parse_mode="Markdown")
+        иначе:
+            await update.message.reply_text(caption, parse_mode="Markdown")
+    за исключением исключения как e:
+        await update.message.reply_text(f"❌ Ошибка: {e}")
 
 async def search_music(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = " ".join(context.args)
-    if not query: return await update.message.reply_text("Пример: /music Linkin Park")
-    msg = await update.message.reply_text(f"🎵 Ищу песню «{query}»...")
-    try:
-        res = await asyncio.to_thread(requests.get, f"https://itunes.apple.com/search?term={query}&entity=song&limit=1", timeout=10)
-        track = res.json().get("results", [{}])[0]
-        if not track: return await msg.edit_text("😔 Ничего не нашлось.")
-        await update.message.reply_audio(audio=track.get("previewUrl"), title=track.get("trackName"), performer=track.get("artistName"), thumbnail=track.get("artworkUrl100", "").replace("100x100", "600x600"), caption=f"🎵 **{track.get('artistName')} — {track.get('trackName')}**", parse_mode="Markdown")
-        await msg.delete()
-    except Exception as e: 
-        await msg.edit_text(f"❌ Ошибка: {e}")
+    Если это не запрос:
+        await update.message.reply_text("Напиши название песни. Пример: /music Linkin Park")
+        возврат
 
-# --- ОЖИВЛЕНИЕ ФОТО (Magic Hour) ---
-async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not is_allowed(update.effective_user.id): return
-    if not update.message.photo:
-        await update.message.reply_text("Пожалуйста, отправь фотографию для оживления.")
-        return
-    
-    await update.message.reply_text("🔄 Получил фото! Начинаю генерацию видео. Я пришлю его сюда, когда будет готово.")
-    
-    # Получаем файл фото
-    photo_file = await update.message.photo[-1].get_file()
-    
-    prompt = update.message.caption if update.message.caption else "Оживи это изображение, добавь легкое движение и реалистичность"
-    
-    # Запускаем фоновую задачу и передаем ей объект файла
-    asyncio.create_task(create_video_task(update.effective_chat.id, context.bot, photo_file, prompt))
-
-async def create_video_task(chat_id, bot, photo_file, prompt):
-    """Фоновая задача для Magic Hour API"""
-    if not MAGIC_HOUR_KEY:
-        await bot.send_message(chat_id=chat_id, text="❌ Ошибка: Ключ MAGIC_HOUR_KEY не найден в настройках.")
-        return
-
-    try:
-        # 1. Скачиваем фото в память и кодируем в base64
-        photo_bytes = await photo_file.download_as_bytearray()
-        base64_image = base64.b64encode(photo_bytes).decode('utf-8')
-        image_data_uri = f"data:image/jpeg;base64,{base64_image}"
-
-        headers = {
-            "Authorization": f"Bearer {MAGIC_HOUR_KEY}",
-            "Content-Type": "application/json"
-        }
-        
-        # 2. Создаем задачу на генерацию
-        create_url = "https://api.magichour.ai/v1/image-to-video"
-        payload = {
-            "assets": {
-                "image_file_path": image_data_uri # Передаем base64!
-            },
-            "end_seconds": 5,
-            "style": {
-                "prompt": prompt
-            },
-            "name": "Telegram Bot Video"
-        }
-        
-        res = await asyncio.to_thread(requests.post, create_url, headers=headers, json=payload, timeout=40)
-        
-        if res.status_code not in [200, 201]:
-            await bot.send_message(chat_id=chat_id, text=f"❌ Ошибка создания задачи: {res.status_code} - {res.text}")
-            return
-            
+    await update.message.reply_text(f"🎵 Ищу песню «{query}»…»)
+    попробуйте:
+        url = f"https://itunes.apple.com/search?term={query}&entity=song&limit=1"
+        res = requests.get(url, timeout=10)
         data = res.json()
-        project_id = data.get("id")
-        
-        if not project_id:
-            await bot.send_message(chat_id=chat_id, text="❌ Сервис не вернул ID проекта.")
-            return
-            
-        await bot.send_message(chat_id=chat_id, text=f"✅ Задача создана. Ожидаю генерацию...")
-        
-        # 3. Проверяем статус
-        status_url = f"https://api.magichour.ai/v1/video-projects/{project_id}"
-        
-        while True:
-            await asyncio.sleep(20) # Ждем 20 секунд перед проверкой
-            
-            status_res = await asyncio.to_thread(requests.get, status_url, headers=headers, timeout=15)
-            
-            if status_res.status_code == 200:
-                status_data = status_res.json()
-                status = status_data.get("status")
-                
-                if status == "complete":
-                    video_url = status_data.get("download", {}).get("url")
-                    if video_url:
-                        await bot.send_video(chat_id=chat_id, video=video_url, caption="🎬 Твое видео готово!")
-                    else:
-                        await bot.send_message(chat_id=chat_id, text="⚠️ Видео готово, но ссылка не найдена.")
-                    break
-                elif status == "error":
-                    await bot.send_message(chat_id=chat_id, text="❌ Ошибка при генерации видео на сервере Magic Hour.")
-                    break
-            else:
-                await bot.send_message(chat_id=chat_id, text=f"⚠️ Ошибка проверки статуса: {status_res.status_code}")
-                break
-                
-    except Exception as e:
-        await bot.send_message(chat_id=chat_id, text=f"❌ Ошибка в процессе генерации: {str(e)}")
 
-# --- ЗАПУСК БОТА ---
+        Если не data.get("results":
+            await update.message.reply_text("😔 Ничего не нашлось.")
+            возврат
+
+        track = data["results"][0]
+        track_name = track.get("trackName", "Неизвестный трек")
+        Artist_name = track.get("artistName", "Неизвестный исполнитель")
+        preview_url = track.get("previewUrl")
+        artwork_url = track.get("artworkUrl100", "").replace("100x100", "600x600")
+
+        caption = f"🎵 **{artist_name} — {track_name}**\n\n"
+        
+        если preview_url:
+            await update.message.reply_audio(
+                audio=preview_url,
+                title=track_name,
+                performer=artist_name,
+                thumbnail=artwork_url,
+                caption=caption,
+                parse_mode="Markdown"
+            )
+        иначе:
+            await update.message.reply_text("Нашел песню, но нет отрывка.")
+    за исключением исключения как e:
+        await update.message.reply_text(f"❌ Ошибка: {e}")
+
+async def create_video_task(update: Update, prompt, image_path=None):
+    headers = {"Authorization": f"Bearer {MAGIC_HOUR_KEY}", "Content-Type": "application/json"}
+    если image_path:
+        payload = {"model": "ltx-2.5", "assets": {"image_file_path": image_path}, "end_seconds": 5, "resolution": "480p", "style": {"prompt": prompt}}
+        endpoint = f"{MAGIC_HOUR_URL}/image-to-video"
+    иначе:
+        payload = {"model": "ltx-2.5", "prompt": prompt, "end_seconds": 5, "resolution": "480p", "aspect_ratio": "16:9", "style": {"prompt": prompt}}
+        endpoint = f"{MAGIC_HOUR_URL}/text-to-video"
+
+    попробуйте:
+        res = requests.post(endpoint, headers=headers, json=payload, timeout=30)
+        если res.status_code != 200:
+            await update.message.reply_text(f"❌ Ошибка Волшебный час: {res.text}")
+            возврат
+        data = res.json()
+        project_id = data.get("project_id") or data.get("id")
+        
+        for i in range(60):
+            await asyncio.sleep(10)
+            check = requests.get(f"{MAGIC_HOUR_URL}/projects/{project_id}", headers=headers, timeout=30)
+            result = check.json()
+            if str(result.get("status", "")).lower() in ["complete", "completed", "succeeded"]:
+                video_url = result["downloads"][0].get("url")
+                await update.message.reply_video(video=video_url, caption="Ваше видео готово!", support_streaming=True)
+                возврат
+            elif str(result.get("status", "")).lower() in ["failed", "error"]:
+                await update.message.reply_text(f"❌ Генерация ошибки: {result}")
+                возврат
+        await update.message.reply_text("Прошло 10 минут. Видео всё ещё рендерится.")
+    за исключением исключения как e:
+        await update.message.reply_text(f"Ошибка: {e}")
+
+async def photo_to_video(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text("⏳ Получил фото...")
+    caption = update.message.caption or ""
+    prompt = caption.replace("/photo", "").strip()
+    Если подсказка не появилась: вернуться
+    photo_file = await update.message.photo[-1].get_file()
+    temp_image_path = "temp_image.jpg"
+    await photo_file.download_to_drive(custom_path=temp_image_path)
+    uploaded_file_path = mh_client.v1.files.upload_image(temp_image_path)
+    os.remove(temp_image_path)
+    await create_video_task(update, prompt, image_path=uploaded_file_path)
+
+async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
+    print(f"Ошибка: {context.error}")
+
 def main():
     threading.Thread(target=run_server, daemon=True).start()
     threading.Thread(target=update_playlist, daemon=True).start()
-
-    application = Application.builder().token(TELEGRAM_TOKEN).build()
-
-    # Команды
-    application.add_handler(CommandHandler("start", start))
-    application.add_handler(CommandHandler("set_chat", set_chat))
-    application.add_handler(CommandHandler("weather", weather_command))
-    application.add_handler(CommandHandler("tv", tv_command))
-    application.add_handler(CommandHandler("translate", translate_command))
-    application.add_handler(CommandHandler("guess", start_guess))
-    application.add_handler(CommandHandler("snake", start_snake))
-    application.add_handler(CommandHandler("rps", play_game))
-    application.add_handler(CommandHandler("recipe", search_recipe))
-    application.add_handler(CommandHandler("movie", search_movie))
-    application.add_handler(CommandHandler("music", search_music))
+    app = Application.builder().token(TELEGRAM_TOKEN).build()
     
-    # Обработчики кнопок
-    application.add_handler(CallbackQueryHandler(snake_callback, pattern="^snake_"))
-    application.add_handler(CallbackQueryHandler(game_callback, pattern="^(rock|scissors|paper)$"))
+    app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("tv", send_tv_link))
+    app.add_handler(CommandHandler("movie", search_movie))
+    app.add_handler(CommandHandler("music", search_music))
+    app.add_handler(CommandHandler("recipe", search_recipe))
+    app.add_handler(CommandHandler("game", play_game))      
+    app.add_handler(CommandHandler("guess", guess_number))  
+    app.add_handler(CallbackQueryHandler(game_callback))   
+    app.add_handler(MessageHandler(filters.PHOTO, photo_to_video))
+    app.add_error_handler(error_handler)
     
-    # Обработка фото (для Magic Hour)
-    application.add_handler(MessageHandler(filters.PHOTO, photo_handler))
-    
-    # Обработка текста (ИИ чат и игры)
-    application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, chat_handler))
+    print("Бот и IPTV серверы запущены!")
+    app.run_polling()
 
-    # Планировщик задач
-    job_queue = application.job_queue
-    job_queue.run_daily(send_morning_weather, time=MORNING_TIME)
-    job_queue.run_daily(send_night_greeting, time=NIGHT_TIME)
+# --- функции start и send_tv_link (объявляем их до основного, чтобы не было ошибок) ---
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text(
+        "Привет! Я твой умный помощник.\n\n"
+        "🎬 **Видео:** Отправь фото с подписью `/photo text`.\n"
+        "🍿 **Кино:** Напиши `/название фильма`.\n"
+        "🎵 **Музыка:** Напиши `/music Title`.\n"
+        "📺 **ТВ:** Введи `/tv`.\n"
+        "🍳 **Кулинария:** Введи `/recipe Название блюда (на английском).\n"
+        "🎮 **Игры:** Введи `/game` (Камень-Ножницы-Бумага) или `/guess` (Угадай число).",
+        parse_mode="Markdown"
+    )
 
-    print("Бот запущен и готов к работе!")
-    application.run_polling()
+async def send_tv_link(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    playlist_url = "https://video-bot-kf62.onrender.com/my_iptv.m3u"
+    await update.message.reply_text(
+        f"📺 Вот ссылка на твой плейлист:\n\n`{playlist_url}`\n\n"
+        f"Скопируй ее и вставь в OTT Navigator.",
+        parse_mode="Markdown"
+    )
 
-if __name__ == '__main__':
+если __name__ == "__main__":
     main()
